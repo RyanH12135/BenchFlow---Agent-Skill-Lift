@@ -1,144 +1,126 @@
 ---
 name: financial-sec-analysis
 description: >
-  Financial analysis procedures for SEC filings, financial statement analysis,
-  regulatory reporting standards (GAAP/IFRS), and EDGAR database workflows.
-  Use when the task involves SEC filings (10-K, 10-Q, 8-K), financial ratio
-  calculation, XBRL data extraction, balance sheet / income statement / cash flow
-  analysis, or regulatory financial data processing.
-  Do NOT use for personal finance, cryptocurrency analysis, or non-US regulatory filings
-  (e.g., ESMA, FCA) unless the task explicitly bridges standards.
+  Analyzing SEC 13F filings data (INFOTABLE.tsv, COVERPAGE.tsv). Use when the task
+  involves processing quarterly institutional investment holdings, aggregating portfolio
+  values by fund/manager, comparing holdings across quarters, identifying stock classes,
+  or finding top holders of specific securities by CUSIP.
+  Do NOT use for other SEC forms (10-K, 10-Q, 8-K) unless they share the same TSV structure.
 ---
 
-# Financial SEC Analysis
+# SEC 13F Holdings Analysis
 
-## When to use this skill
-- Processing or analyzing SEC filings (10-K, 10-Q, 8-K, S-1, etc.)
-- Calculating financial ratios from company financial statements
-- Extracting structured data from XBRL-tagged filings
-- Building financial models from reported data
-- Tasks involving US public company financial data from EDGAR
-- Do NOT use for: cryptocurrency analysis, personal finance, non-SEC regulatory filings
-  unless the task explicitly asks to bridge reporting standards
+This skill covers the SEC's 13F filings — quarterly reports filed by institutional
+investment managers with >$100M in assets. The filings use a standardized TSV format.
 
-## Core Concepts
+## Data Format
 
-### SEC Filing Types
+13F data comes in two TSV files per quarter:
+- **COVERPAGE.tsv**: metadata — `ACCESSION_NUMBER`, `FILINGMANAGER_NAME`, `REPORTTYPE`, `QUARTER`
+- **INFOTABLE.tsv**: holdings — `ACCESSION_NUMBER`, `NAMEOFISSUER`, `TITLEOFCLASS`, `CUSIP`, `VALUE` (in $1000s), `SHARES`, `PUT/CALL`
 
-| Form | Content | Frequency |
-|------|---------|-----------|
-| 10-K | Annual report — full financials, MD&A, risk factors, audited | Annual |
-| 10-Q | Quarterly report — condensed financials, updated MD&A | Quarterly |
-| 8-K | Current report — material events (acquisitions, bankruptcies, etc.) | As needed |
-| S-1 | IPO registration statement | One-time |
-| DEF 14A | Proxy statement — executive compensation, shareholder votes | Annual |
-
-### Financial Statement Structure
-
-Every 10-K/10-Q contains three core statements:
-
-1. **Balance Sheet** (Statement of Financial Position)
-   - Assets = Liabilities + Shareholders' Equity
-   - Current vs. Non-current classification
-
-2. **Income Statement** (Statement of Operations)
-   - Revenue → Gross Profit → Operating Income → Net Income
-   - EPS = Net Income / Weighted Average Shares Outstanding
-
-3. **Cash Flow Statement**
-   - Operating, Investing, and Financing activities
-   - Reconciles net income to actual cash movement
-
-### Key Financial Ratios
-
-| Category | Ratio | Formula |
-|----------|-------|---------|
-| Profitability | Gross Margin | (Revenue - COGS) / Revenue |
-| Profitability | Net Margin | Net Income / Revenue |
-| Profitability | ROE | Net Income / Shareholders' Equity |
-| Profitability | ROA | Net Income / Total Assets |
-| Liquidity | Current Ratio | Current Assets / Current Liabilities |
-| Liquidity | Quick Ratio | (Current Assets - Inventory) / Current Liabilities |
-| Leverage | Debt-to-Equity | Total Liabilities / Shareholders' Equity |
-| Valuation | P/E Ratio | Stock Price / Earnings Per Share |
-| Efficiency | Asset Turnover | Revenue / Total Assets |
+Key fact: `VALUE` is in **thousands of dollars** ($1000s). A VALUE of 5000 = $5,000,000.
 
 ## Procedure
 
-### Step 1: Locate the relevant filing
-1. If the task provides filing data directly (JSON, CSV, XBRL), load it first.
-2. If you need to fetch from EDGAR:
-   - Use the SEC EDGAR full-text search or CIK lookup
-   - CIK (Central Index Key) is a 10-digit identifier for each filer
-   - Filing URLs follow: `https://www.sec.gov/Archives/edgar/data/{CIK}/{accession-number}/`
-3. **Success criteria**: You have the correct filing type and fiscal period confirmed.
+### Step 1: Load the data
+```python
+import pandas as pd
+import json
 
-### Step 2: Parse financial statements
-1. **XBRL format**: Use an XBRL parser. Key elements are tagged with US-GAAP taxonomy concepts:
-   - `us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax`
-   - `us-gaap:NetIncomeLoss`
-   - `us-gaap:AssetsCurrent`
-   - `us-gaap:LiabilitiesCurrent`
-2. **HTML/Text format**: Look for standardized section headers. 10-K items follow a fixed order:
-   - Item 1: Business → Item 7: MD&A → Item 8: Financial Statements → Item 15: Exhibits
-3. **Negative example**: Do NOT confuse "Revenue" with "Net Revenue" or "Gross Revenue"
-   — the differences matter and using the wrong one produces incorrect ratios.
-4. **Success criteria**: You can extract at minimum: total revenue, net income, total assets,
-   total liabilities, and operating cash flow for at least one fiscal period.
+# Load cover pages (fund metadata) and info tables (holdings)
+info = pd.read_csv("INFOTABLE.tsv", sep="\t")
+cover = pd.read_csv("COVERPAGE.tsv", sep="\t")
+```
 
-### Step 3: Calculate financial metrics
-1. Always calculate from the **reported** (as-stated) figures, not adjusted/pro-forma.
-2. Use the correct period: trailing twelve months (TTM) for valuation ratios,
-   fiscal year for annual comparisons.
-3. Round to 2 decimal places for ratios, whole numbers (with commas) for dollar amounts.
-4. **Negative example**: ROE calculated with average equity vs. period-end equity can differ
-   by 2-5pp. Check which method the task requires.
-5. **Success criteria**: Each ratio can be traced back to specific line items in the source filing.
+If multiple quarters are provided, load each separately with quarter labels.
+Use `sep="\t"` — these are tab-separated, even though the extension is `.tsv`.
 
-### Step 4: Validate outputs
-1. Sanity check: profit margins should typically be in 0-50% range for non-financial companies.
-   Values outside [-100%, 200%] are almost certainly errors.
-2. Check for sign errors: revenue and assets should be positive; net income can be negative.
-3. Cross-verify: if ROE > 100%, check if equity is unusually small (possible data error).
-4. **Success criteria**: All computed ratios pass sanity checks.
+**Success criteria**: `info.shape[0]` > 0 and `cover.shape[0]` > 0.
 
-### Step 5: Format output per task spec
-Financial tasks typically require specific output formats:
-- Dollar amounts: use the same unit as the source (millions, thousands, or raw)
-- Dates: use the format specified in the task, default to YYYY-MM-DD
-- JSON output: nest by fiscal period, then by statement type
-- CSV output: one row per company-period, columns for each metric
+### Step 2: Find a specific fund's filing
+Use `FILINGMANAGER_NAME` (case-insensitive match):
+```python
+fund_name = "renaissance technologies llc"
+fund_accession = cover[cover["FILINGMANAGER_NAME"].str.lower() == fund_name].iloc[0]["ACCESSION_NUMBER"]
+fund_holdings = info[info["ACCESSION_NUMBER"] == fund_accession]
+```
+
+**Do NOT** use exact substring matching without `.str.lower()` — fund names have inconsistent casing.
+
+### Step 3: Aggregate by portfolio
+
+**Total portfolio value** (sum of all holdings for a fund):
+```python
+total_value = float(fund_holdings["VALUE"].astype(float).sum())
+```
+
+**Count holdings by stock class** (filtering common stock):
+```python
+stock_keywords = [
+    "com", "common stock", "cl a", "com new", "class a", "stock", "common",
+    "com cl a", "com shs", "sponsored adr", "adr", "equity", "cmn", "cl b",
+    "ord shs", "cl a com", "class a com", "cap stk cl a", "comm stk",
+    "cl b new", "cap stk cl c", "cl a new", "foreign stock", "shs cl a"
+]
+is_stock = fund_holdings["TITLEOFCLASS"].str.lower().isin(stock_keywords)
+stock_count = int(is_stock.sum())
+```
+
+### Step 4: Compare holdings across quarters
+When comparing Q2→Q3 for a fund:
+```python
+# Get holdings per quarter by CUSIP (join on security identifier)
+q2_holdings = q2_info[q2_info["ACCESSION_NUMBER"] == q2_accession].groupby("CUSIP").agg({
+    "NAMEOFISSUER": "first", "TITLEOFCLASS": "first", "VALUE": "sum"
+})
+q3_holdings = q3_info[q3_info["ACCESSION_NUMBER"] == q3_accession].groupby("CUSIP").agg({
+    "NAMEOFISSUER": "first", "TITLEOFCLASS": "first", "VALUE": "sum"
+})
+
+# Merge
+merged = pd.merge(q3_holdings, q2_holdings, how="outer",
+                  suffixes=("", "_base"), on="CUSIP")
+merged["VALUE"] = merged["VALUE"].fillna(0)
+merged["VALUE_base"] = merged["VALUE_base"].fillna(0)
+merged["ABS_CHANGE"] = merged["VALUE"] - merged["VALUE_base"]
+
+# Top 5 largest increases
+top_buys = merged[merged["ABS_CHANGE"] > 0].nlargest(5, "ABS_CHANGE")
+top_cusips = top_buys.index.tolist()
+```
+
+### Step 5: Find top holders of a specific security
+Given a CUSIP (e.g., "69608A108" for Palantir):
+```python
+cusip_holdings = info[info["CUSIP"] == target_cusip]
+# Aggregate by fund
+fund_totals = cusip_holdings.groupby("ACCESSION_NUMBER").agg({"VALUE": "sum"})
+
+# Get fund names
+top_funds = []
+for acc_num, row in fund_totals.nlargest(3, "VALUE").iterrows():
+    manager = cover[cover["ACCESSION_NUMBER"] == acc_num].iloc[0]["FILINGMANAGER_NAME"]
+    top_funds.append(manager)
+```
+
+## Negative Examples
+
+- **Do NOT** treat VALUE as raw dollars — it's in $1000s. If the task asks for dollar amounts, multiply by 1000.
+- **Do NOT** use `.merge()` without `how="outer"` when comparing quarters — new/closed positions must be captured.
+- **Do NOT** forget `fillna(0)` on VALUE columns after outer join — NaN means zero position, not zero value.
+- **Do NOT** filter by stock class before summing total portfolio value — the `VALUE` column already represents fair market value of all securities.
 
 ## Worked Example
 
-### Input
-Task: "Calculate the current ratio and debt-to-equity ratio for Apple Inc.'s latest 10-K"
+Task: "What was Renaissance Technologies' total 13F portfolio value in Q3 2025?"
 
-### Analysis
-1. Locate Apple's CIK: 0000320193
-2. Fetch latest 10-K → extract from the balance sheet (in millions):
-   - Current Assets: $143,566
-   - Current Liabilities: $145,308
-   - Total Liabilities: $302,083
-   - Shareholders' Equity: $62,146
-3. Current Ratio = 143,566 / 145,308 = 0.988
-4. Debt-to-Equity = 302,083 / 62,146 = 4.86
-5. Sanity check: Current ratio < 1 is unusual → flag but don't alter (it's the real data)
-
-### Output
-```json
-{
-  "company": "Apple Inc.",
-  "fiscal_year": 2024,
-  "current_ratio": 0.99,
-  "debt_to_equity": 4.86,
-  "source": "10-K, Item 8, Consolidated Balance Sheets"
-}
+```python
+q3_cover = pd.read_csv("/root/2025-q3/COVERPAGE.tsv", sep="\t")
+q3_info = pd.read_csv("/root/2025-q3/INFOTABLE.tsv", sep="\t")
+renaissance = q3_cover[q3_cover["FILINGMANAGER_NAME"].str.lower() == "renaissance technologies llc"].iloc[0]
+renaissance_holdings = q3_info[q3_info["ACCESSION_NUMBER"] == renaissance["ACCESSION_NUMBER"]]
+total = float(renaissance_holdings["VALUE"].astype(float).sum())
+# total is in $1000s — multiply for actual dollars
+print(f"${total * 1000:,.0f}")
 ```
-
-## References
-
-- SEC EDGAR: https://www.sec.gov/edgar
-- US GAAP Taxonomy: https://fasb.org/xbrl
-- For detailed ratio definitions, see the specific task instructions — different
-  tasks may define ratios with slight variations (e.g., including/excluding leases from debt)
